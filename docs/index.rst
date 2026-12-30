@@ -17,6 +17,7 @@ Table Of Contents
    src/app
    src/encoding/encoding
    src/security/security
+   src/svs_v3
    src/lvs/lvs
    src/misc
    src/examples/examples

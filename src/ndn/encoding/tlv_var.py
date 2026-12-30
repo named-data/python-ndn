@@ -101,6 +101,19 @@ def parse_tl_num(buf: BinaryStr, offset: int = 0) -> (int, int):
         return struct.unpack('!Q', buf[offset+1:offset+9])[0], 9
 
 
+def _parse_tl_header(wire: BinaryStr, offset: int, strict: bool, *,
+                     expected_type: int | None = None) -> tuple[int, int, int]:
+    """Read the type, length, and start of the value."""
+    typ, typ_size = parse_tl_num(wire, offset)
+    if expected_type is not None and typ != expected_type:
+        raise ValueError(f'Expected TLV type {expected_type:#x}, got {typ:#x}')
+    length, length_size = parse_tl_num(wire, offset + typ_size)
+    if strict and (not 0 < typ <= 0xFFFFFFFF or typ_size != get_tl_num_size(typ)
+                   or length_size != get_tl_num_size(length)):
+        raise ValueError('Invalid TLV type or length encoding')
+    return typ, length, offset + typ_size + length_size
+
+
 async def read_tl_num_from_stream(reader: aio.StreamReader, bio: io.BytesIO) -> int:
     """
     Read a Type or Length variable from a StreamReader.

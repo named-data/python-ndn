@@ -22,7 +22,7 @@ from functools import reduce
 from collections.abc import Iterable
 from . import Component
 from ..tlv_type import BinaryStr, VarBinaryStr, FormalName, NonStrictName, is_binary_str
-from ..tlv_var import write_tl_num, parse_tl_num, get_tl_num_size
+from ..tlv_var import write_tl_num, get_tl_num_size, _parse_tl_header
 
 
 TYPE_NAME = 0x07
@@ -175,29 +175,26 @@ def encode(name: FormalName, buf: VarBinaryStr | None = None, offset: int = 0) -
     return buf
 
 
-def decode(buf: BinaryStr, offset: int = 0) -> (list[memoryview], int):
+def decode(buf: BinaryStr, offset: int = 0, *, strict: bool = False) -> tuple[list[memoryview], int]:
+    """Decode a Name, optionally checking canonical TL headers and complete components."""
     buf = memoryview(buf)
     origin_offset = offset
 
-    typ, size_typ = parse_tl_num(buf, offset)
-    offset += size_typ
-    if typ != TYPE_NAME:
-        raise ValueError(f'the Type of {buf} is not Name')
-
-    length, size_len = parse_tl_num(buf, offset)
-    offset += size_len
+    _, length, offset = _parse_tl_header(buf, offset, strict, expected_type=TYPE_NAME)
     if length > len(buf) - offset:
         raise IndexError('buffer overflow')
 
+    end = offset + length
+    if strict:
+        buf = buf[:end]
     ret = []
-    while length > 0:
-        st = offset
-        _, size_typ_comp = parse_tl_num(buf, offset)
-        offset += size_typ_comp
-        len_comp, size_len_comp = parse_tl_num(buf, offset)
-        offset += size_len_comp + len_comp
-        ret.append(buf[st:offset])
-        length -= (offset - st)
+    while offset < end:
+        start = offset
+        comp_type, comp_len, offset = _parse_tl_header(buf, offset, strict)
+        offset += comp_len
+        if strict and (comp_type > 0xFFFF or offset > end):
+            raise ValueError('Invalid NameComponent type or length')
+        ret.append(buf[start:offset])
 
     return ret, offset - origin_offset
 

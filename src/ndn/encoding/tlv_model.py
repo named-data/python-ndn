@@ -27,7 +27,7 @@ from hashlib import sha256
 from types import UnionType
 
 from .tlv_type import VarBinaryStr, is_binary_str
-from .tlv_var import write_tl_num, parse_tl_num, get_tl_num_size
+from .tlv_var import write_tl_num, get_tl_num_size, _parse_tl_header
 from .name import Name, Component
 
 
@@ -756,7 +756,7 @@ def _make_default_instance(cls):
 
 def _parse_value(fname: str, spec: _FieldSpec,
                  wire, offset: int, length: int, offset_btl: int,
-                 ignore_critical: bool):
+                 ignore_critical: bool, strict: bool):
     """
     Parse a single TLV *value* (V only, not T or L) from *wire*.
 
@@ -767,6 +767,7 @@ def _parse_value(fname: str, spec: _FieldSpec,
     :param length: byte length of V.
     :param offset_btl: byte offset of the TLV's T field within *wire*.
     :param ignore_critical: forwarded to nested ``tlv_parse`` calls.
+    :param strict: validate Name components and propagate strict model parsing.
     :return: the parsed Python value.
     """
     kind = spec.kind
@@ -800,16 +801,16 @@ def _parse_value(fname: str, spec: _FieldSpec,
         return bytes(wire[offset:offset + length]).decode('utf-8')
 
     if kind == 'name':
-        return Name.decode(wire, offset_btl)[0]
+        return Name.decode(wire, offset_btl, strict=strict)[0]
 
     if kind == 'model':
         ignore = spec.metadata.get('ignore_critical', ignore_critical)
-        return tlv_parse(spec.annotation, wire[offset:offset + length], ignore)
+        return tlv_parse(spec.annotation, wire[offset:offset + length], ignore, strict=strict)
 
     raise TypeError(f'Unknown kind {kind!r} for {fname!r}')
 
 
-def tlv_parse(cls, wire, ignore_critical: bool = False, markers: dict = None):
+def tlv_parse(cls, wire, ignore_critical: bool = False, markers: dict = None, *, strict: bool = False):
     """
     Parse a TLV-encoded buffer into a fresh dataclass instance.
 
@@ -830,6 +831,8 @@ def tlv_parse(cls, wire, ignore_critical: bool = False, markers: dict = None):
                             TLV types.
     :param markers: optional dict for out-of-band state (offset_marker positions,
                     sig/digest buffers).  A fresh ``{}`` is used when ``None``.
+    :param strict: require canonical TL headers and reject all unrecognized,
+                   redundant, or out-of-order fields, including in nested models.
     :return: populated dataclass instance.
     :raises DecodeError: unknown critical TLV type encountered.
     """
@@ -850,10 +853,7 @@ def tlv_parse(cls, wire, ignore_critical: bool = False, markers: dict = None):
 
     while offset < len(mv):
         offset_btl = offset
-        typ, sz_t = parse_tl_num(mv, offset)
-        offset += sz_t
-        length, sz_l = parse_tl_num(mv, offset)
-        offset += sz_l
+        typ, length, offset = _parse_tl_header(mv, offset, strict)
         if length > len(mv) - offset:
             raise IndexError('TLV length exceeds the input buffer')
 
@@ -875,7 +875,7 @@ def tlv_parse(cls, wire, ignore_critical: bool = False, markers: dict = None):
 
             if kind == 'repeated':
                 val = _parse_value(fname, spec.elem,
-                                   mv, offset, length, offset_btl, ignore_critical)
+                                   mv, offset, length, offset_btl, ignore_critical, strict)
                 lst = getattr(obj, fname)
                 if lst is None:
                     lst = []
@@ -892,23 +892,20 @@ def tlv_parse(cls, wire, ignore_critical: bool = False, markers: dict = None):
                 idx = len(dct)
 
                 key = _parse_value(f'{fname}[{idx}#k]', spec.key,
-                                   mv, offset, length, offset_btl, ignore_critical)
+                                   mv, offset, length, offset_btl, ignore_critical, strict)
 
                 # advance past key value → now at the value TLV
                 offset += length
                 offset_btl = offset
-                _val_typ, _sz_t2 = parse_tl_num(mv, offset)
-                offset += _sz_t2
-                length, _sz_l2 = parse_tl_num(mv, offset)
-                offset += _sz_l2
-                if _val_typ != spec.val.tlv_type:
+                val_type, length, offset = _parse_tl_header(mv, offset, strict)
+                if val_type != spec.val.tlv_type:
                     raise DecodeError(
-                        f'{fname}: expected map value type {spec.val.tlv_type:#x}, got {_val_typ:#x}')
+                        f'{fname}: expected map value type {spec.val.tlv_type:#x}, got {val_type:#x}')
                 if length > len(mv) - offset:
                     raise IndexError('map value length exceeds the input buffer')
 
                 val = _parse_value(f'{fname}[{idx}#v]', spec.val,
-                                   mv, offset, length, offset_btl, ignore_critical)
+                                   mv, offset, length, offset_btl, ignore_critical, strict)
                 dct[key] = val
                 field_pos = i                   # stay at i to accept more pairs
 
@@ -927,7 +924,7 @@ def tlv_parse(cls, wire, ignore_critical: bool = False, markers: dict = None):
 
             elif kind == 'interest_name':
                 # Decode name; split into sig-covered components and digest buf.
-                name = Name.decode(mv, offset_btl)[0]
+                name = Name.decode(mv, offset_btl, strict=strict)[0]
                 sig_cp = markers.setdefault('##sig_covered_part', [])
                 for comp in name:
                     if Component.get_type(comp) == Component.TYPE_PARAMETERS_SHA256:
@@ -939,13 +936,15 @@ def tlv_parse(cls, wire, ignore_critical: bool = False, markers: dict = None):
 
             else:
                 val = _parse_value(fname, spec,
-                                   mv, offset, length, offset_btl, ignore_critical)
+                                   mv, offset, length, offset_btl, ignore_critical, strict)
                 object.__setattr__(obj, fname, val)
                 field_pos = i + 1
 
             found = True
             break
 
+        if not found and strict:
+            raise DecodeError(f'TLV type {typ:#x} is unrecognized, redundant, or out-of-order')
         if not found and (typ & 1) and not ignore_critical:
             raise DecodeError(
                 f'unknown critical TLV type {typ:#x} is unrecognized, '

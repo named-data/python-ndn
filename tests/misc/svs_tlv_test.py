@@ -1,5 +1,6 @@
 import dataclasses as dc
 
+from ndn.app_support import svs
 from ndn.app_support.svs.tlv import (
     MappingData,
     MappingDataWrapper,
@@ -9,6 +10,13 @@ from ndn.app_support.svs.tlv import (
     StateVecWrapper,
 )
 from ndn.encoding import Name, tlv_encode, tlv_parse
+
+
+def test_svs_v1_preserves_legacy_imports():
+    from ndn.app_support import svs_v1
+
+    assert svs.SvsInst is svs.sync.SvsInst is svs_v1.sync.SvsInst
+    assert svs.StateVecWrapper is StateVecWrapper is svs_v1.tlv.StateVecWrapper
 
 
 def test_state_vector_dataclass_wire_format():

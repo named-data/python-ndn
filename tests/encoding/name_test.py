@@ -19,6 +19,11 @@ import pytest
 from ndn.encoding import Name, Component
 
 
+def test_name_checks_type_before_length():
+    with pytest.raises(ValueError):
+        Name.from_bytes(b'\x08')
+
+
 class TestComponent:
     @staticmethod
     def test_generic():
