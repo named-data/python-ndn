@@ -8,6 +8,7 @@ Authors
 * Tianyuan Yu    <https://www.tianyuan-yu.com/>
 * Alwin Kahlert  <https://github.com/akamos>
 * Dylan Hensley
+* Matthew Stits  <https://github.com/mstits>
 
 Anonymous Contributors
 ======================
