@@ -29,6 +29,24 @@ def test_v3_accepts_unordered_bootstraps_and_empty_nodes():
     assert decode_state_vector(wire) == {(Name.to_bytes('/a'), 2): 3, (Name.to_bytes('/a'), 9): 5}
 
 
+@pytest.mark.parametrize('high_first', [True, False])
+def test_v3_duplicate_epoch_keeps_highest_sequence_in_either_order(high_first):
+    from ndn.app_support.svs_v3 import MissingRange, decode_state_vector, encode_state_vector, missing_ranges
+
+    # /a advertises 2**32 in epoch 2. A second entry repeats epoch 2 at 7 and adds epoch 3.
+    high = bytes.fromhex('ca140703080161d20dd40102d6080000000100000000')
+    low = bytes.fromhex('ca150703080161d206d40102d60107d206d40103d60101')
+    wire = bytes.fromhex('c92d') + (high + low if high_first else low + high)
+    vector = decode_state_vector(wire)
+    node = Name.to_bytes('/a')
+    assert vector == {(node, 2): 2**32, (node, 3): 1}
+    assert encode_state_vector(vector) == bytes.fromhex(
+        'c91eca1c0703080161d20dd40102d6080000000100000000d206d40103d60101'
+    )
+    local = {(node, 2): 2**32 - 1, (node, 3): 1}
+    assert missing_ranges(local, vector) == [MissingRange(Name.from_str('/a'), 2, 2**32, 2**32)]
+
+
 def test_v3_rejects_truncated_components_and_invalid_integer_width():
     from ndn.app_support.svs_v3 import decode_state_vector
 
